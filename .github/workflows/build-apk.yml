@@ -14,8 +14,12 @@ jobs:
   build:
     runs-on: ubuntu-latest
 
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+
     steps:
-      - name: Baixar repositorio
+      - name: Baixar projeto
         uses: actions/checkout@v4
 
       - name: Instalar Java 17
@@ -27,14 +31,18 @@ jobs:
       - name: Instalar Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Instalar ferramentas Android
+      - name: Aceitar licencas Android automaticamente
         run: |
-          sdkmanager "platform-tools"
-          sdkmanager "platforms;android-35"
-          sdkmanager "build-tools;35.0.0"
+          yes | sdkmanager --licenses || true
 
-      - name: Extrair ZIP do jogo
-        shell: bash
+      - name: Instalar componentes Android
+        run: |
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+      - name: Extrair arquivos ZIP
         run: |
           mkdir -p extracted
 
@@ -42,11 +50,11 @@ jobs:
             -not -path "./extracted/*" > ziplist.txt
 
           while IFS= read -r ZIP; do
-            echo "Extraindo $ZIP"
+            echo "Extraindo: $ZIP"
             unzip -o "$ZIP" -d extracted
           done < ziplist.txt
 
-      - name: Encontrar projeto Android
+      - name: Localizar projeto Android
         shell: bash
         run: |
           ROOT=""
@@ -68,41 +76,33 @@ jobs:
           fi
 
           if [ -z "$ROOT" ]; then
-            echo "ERRO: Projeto Android Gradle nao encontrado."
+            echo "Projeto Android nao encontrado."
             exit 1
           fi
 
-          echo "Projeto encontrado: $ROOT"
           echo "ANDROID_ROOT=$ROOT" >> "$GITHUB_ENV"
+          echo "Projeto localizado em $ROOT"
 
       - name: Preparar Gradle
-        shell: bash
         run: |
           cd "$ANDROID_ROOT"
 
           if [ -f gradlew ]; then
             chmod +x gradlew
           else
-            echo "Gradle Wrapper ausente. Usando Gradle instalado."
             sudo apt-get update
             sudo apt-get install -y gradle
           fi
 
       - name: Compilar APK
-        shell: bash
         run: |
           cd "$ANDROID_ROOT"
 
           if [ -f gradlew ]; then
-            ./gradlew clean assembleDebug --stacktrace
+            ./gradlew assembleDebug --stacktrace
           else
-            gradle clean assembleDebug --stacktrace
+            gradle assembleDebug --stacktrace
           fi
-
-      - name: Verificar APK
-        shell: bash
-        run: |
-          find "$ANDROID_ROOT" -type f -name "*.apk"
 
       - name: Publicar APK
         uses: actions/upload-artifact@v4
