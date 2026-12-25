@@ -1,88 +1,131 @@
-
 name: Build Futebol Arena 5 APK
 
 'on':
-  workflow_dispatch:
-  push:
-    branches:
-      - main
+workflow_dispatch:
+push:
+branches:
+- main
+
+permissions:
+contents: read
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+build:
+name: Compilar Futebol Arena 5
+runs-on: ubuntu-latest
+timeout-minutes: 45
 
-      - name: Java 17
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
+steps:
+  - name: Baixar projeto
+    uses: actions/checkout@v4
 
-      - name: Gradle
-        uses: gradle/actions/setup-gradle@v4
+  - name: Configurar Java 17
+    uses: actions/setup-java@v5
+    with:
+      distribution: temurin
+      java-version: '17'
 
-      
-      - name: Configurar Android SDK
-        run: |
-          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+  - name: Configurar Gradle
+    uses: gradle/actions/setup-gradle@v4
 
-      - name: Instalar pacotes Android
-        run: |
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+  - name: Configurar Android SDK
+    shell: bash
+    run: |
+      echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
+      echo "ANDROID_SDK_ROOT=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
+      echo "/usr/local/lib/android/sdk/platform-tools" >> "$GITHUB_PATH"
 
-          yes | "$SDKMANAGER" --licenses || true
+  - name: Instalar pacotes Android
+    shell: bash
+    run: |
+      SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)
 
-          "$SDKMANAGER" --install \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
+      if [ -z "$SDKMANAGER" ]; then
+        echo "ERRO: sdkmanager não encontrado."
+        find "$ANDROID_HOME" -maxdepth 5 -type f -name sdkmanager
+        exit 1
+      fi
 
+      echo "SDK Manager encontrado: $SDKMANAGER"
 
-      - name: Instalar SDK
-        run: |
-          sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+      yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
 
-      - name: Extrair projeto
-        run: |
-          mkdir -p extracted
-          ZIP_FILE=$(find . -maxdepth 1 -type f -name "*.zip" | head -n 1)
-          if [ -n "$ZIP_FILE" ]; then
-            unzip -o "$ZIP_FILE" -d extracted
-          fi
+      "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install \
+        "platform-tools" \
+        "platforms;android-35" \
+        "build-tools;35.0.0"
 
-      - name: Localizar projeto
-        run: |
-          ROOT=""
-          for DIR in extracted/android android; do
-            if [ -f "$DIR/settings.gradle" ] || [ -f "$DIR/settings.gradle.kts" ]; then
-              ROOT="$DIR"
-              break
-            fi
-          done
-          if [ -z "$ROOT" ]; then
-            echo "Projeto Android não encontrado"
-            exit 1
-          fi
-          echo "ANDROID_ROOT=$ROOT" >> "$GITHUB_ENV"
+  - name: Extrair ZIP do projeto
+    shell: bash
+    run: |
+      mkdir -p extracted
 
-      - name: Compilar APK
-        run: |
-          cd "$ANDROID_ROOT"
-          if [ -f gradlew ]; then
-            chmod +x gradlew
-            ./gradlew assembleDebug --stacktrace
-          else
-            gradle assembleDebug --stacktrace
-          fi
+      ZIP_FILE=$(find . -maxdepth 1 -type f -name "*.zip" | head -n 1)
 
-      - name: Publicar APK
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Futebol-Arena-5-APK
-          path: '**/build/outputs/apk/**/*.apk'
-          if-no-files-found: error
+      if [ -n "$ZIP_FILE" ]; then
+        echo "Extraindo projeto: $ZIP_FILE"
+        unzip -o "$ZIP_FILE" -d extracted
+      else
+        echo "Nenhum ZIP encontrado. Verificando arquivos do repositório."
+      fi
+
+  - name: Localizar projeto Android
+    shell: bash
+    run: |
+      ROOT=""
+
+      for DIR in extracted/android android; do
+        if [ -f "$DIR/settings.gradle" ] || [ -f "$DIR/settings.gradle.kts" ]; then
+          ROOT="$DIR"
+          break
+        fi
+      done
+
+      if [ -z "$ROOT" ]; then
+        SETTINGS=$(find extracted . -type f \
+          \( -name settings.gradle -o -name settings.gradle.kts \) \
+          -not -path "./.git/*" | head -n 1)
+
+        if [ -z "$SETTINGS" ]; then
+          echo "ERRO: Projeto Android não encontrado."
+          exit 1
+        fi
+
+        ROOT=$(dirname "$SETTINGS")
+      fi
+
+      echo "Projeto Android localizado: $ROOT"
+      echo "ANDROID_ROOT=$ROOT" >> "$GITHUB_ENV"
+
+  - name: Compilar APK
+    shell: bash
+    run: |
+      cd "$ANDROID_ROOT"
+
+      for tentativa in 1 2 3; do
+        echo "Tentativa de compilação $tentativa de 3"
+
+        if [ -f "./gradlew" ]; then
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --stacktrace && exit 0
+        else
+          gradle assembleDebug --stacktrace && exit 0
+        fi
+
+        if [ "$tentativa" -lt 3 ]; then
+          echo "Aguardando antes de tentar novamente..."
+          sleep $((tentativa * 30))
+        fi
+      done
+
+      echo "ERRO: Não foi possível compilar o APK."
+      exit 1
+
+  - name: Publicar APK para download
+    if: success()
+    uses: actions/upload-artifact@v4
+    with:
+      name: Futebol-Arena-5-APK
+      path: '**/build/outputs/apk/**/*.apk'
+      if-no-files-found: error
+      retention-days: 7
