@@ -1,6 +1,6 @@
 name: Build Futebol Arena 5 APK
 
-'on':
+on:
 workflow_dispatch:
 push:
 branches:
@@ -31,9 +31,9 @@ steps:
   - name: Configurar Android SDK
     shell: bash
     run: |
-      echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
-      echo "ANDROID_SDK_ROOT=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
-      echo "/usr/local/lib/android/sdk/platform-tools" >> "$GITHUB_PATH"
+      echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+      echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+      echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
 
   - name: Instalar pacotes Android
     shell: bash
@@ -42,11 +42,8 @@ steps:
 
       if [ -z "$SDKMANAGER" ]; then
         echo "ERRO: sdkmanager não encontrado."
-        find "$ANDROID_HOME" -maxdepth 6 -type f -name sdkmanager
         exit 1
       fi
-
-      echo "SDK Manager encontrado: $SDKMANAGER"
 
       yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
 
@@ -55,46 +52,21 @@ steps:
         "platforms;android-35" \
         "build-tools;35.0.0"
 
-  - name: Extrair ZIP do projeto
-    shell: bash
-    run: |
-      mkdir -p extracted
-
-      ZIP_FILE=$(find . -maxdepth 1 -type f -name "*.zip" | head -n 1)
-
-      if [ -n "$ZIP_FILE" ]; then
-        echo "Extraindo projeto: $ZIP_FILE"
-        unzip -o "$ZIP_FILE" -d extracted
-      else
-        echo "Nenhum ZIP encontrado. Usando arquivos do repositório."
-      fi
-
   - name: Localizar projeto Android
     shell: bash
     run: |
-      ROOT=""
+      SETTINGS=$(find . -type f \
+        \( -name settings.gradle -o -name settings.gradle.kts \) \
+        -not -path "./.git/*" \
+        -not -path "*/build/*" | head -n 1)
 
-      for DIR in extracted/android android; do
-        if [ -f "$DIR/settings.gradle" ] || [ -f "$DIR/settings.gradle.kts" ]; then
-          ROOT="$DIR"
-          break
-        fi
-      done
-
-      if [ -z "$ROOT" ]; then
-        SETTINGS=$(find extracted . -type f \
-          \( -name settings.gradle -o -name settings.gradle.kts \) \
-          -not -path "./.git/*" | head -n 1)
-
-        if [ -z "$SETTINGS" ]; then
-          echo "ERRO: Projeto Android não encontrado."
-          exit 1
-        fi
-
-        ROOT=$(dirname "$SETTINGS")
+      if [ -z "$SETTINGS" ]; then
+        echo "ERRO: settings.gradle não encontrado."
+        exit 1
       fi
 
-      echo "Projeto Android localizado: $ROOT"
+      ROOT=$(dirname "$SETTINGS")
+      echo "Projeto encontrado em: $ROOT"
       echo "ANDROID_ROOT=$ROOT" >> "$GITHUB_ENV"
 
   - name: Compilar APK
@@ -109,9 +81,9 @@ steps:
         gradle assembleDebug --stacktrace
       fi
 
-  - name: Publicar APK para download
-    if: success()
+  - name: Publicar APK
     uses: actions/upload-artifact@v4
+    if: success()
     with:
       name: Futebol-Arena-5-APK
       path: '**/build/outputs/apk/**/*.apk'
