@@ -25,31 +25,23 @@ steps:
       distribution: temurin
       java-version: '17'
 
-  - name: Configurar Gradle 8.11
+  - name: Configurar Gradle
     uses: gradle/actions/setup-gradle@v4
-    with:
-      gradle-version: '8.11'
 
   - name: Configurar Android SDK
     uses: android-actions/setup-android@v3
 
   - name: Instalar componentes Android
     run: |
-      sdkmanager --install \
-        "platform-tools" \
-        "platforms;android-35" \
-        "build-tools;35.0.0"
+      sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
   - name: Extrair ZIP do projeto
     shell: bash
     run: |
       mkdir -p extracted
       ZIP_FILE=$(find . -maxdepth 1 -type f -name "*.zip" | head -n 1)
-
       if [ -n "$ZIP_FILE" ]; then
         unzip -o "$ZIP_FILE" -d extracted
-      else
-        echo "Nenhum ZIP encontrado."
       fi
 
   - name: Localizar projeto Android
@@ -61,42 +53,37 @@ steps:
         ANDROID_ROOT="./android"
       else
         SETTINGS=$(find . -type f \( -name "settings.gradle" -o -name "settings.gradle.kts" \) -not -path "./.git/*" | head -n 1)
-
         if [ -z "$SETTINGS" ]; then
-          echo "Projeto Android não encontrado."
+          echo "Projeto Android não encontrado"
           exit 1
         fi
-
         ANDROID_ROOT=$(dirname "$SETTINGS")
       fi
-
-      echo "Projeto localizado em: $ANDROID_ROOT"
       echo "ANDROID_ROOT=$ANDROID_ROOT" >> "$GITHUB_ENV"
+      echo "Projeto localizado: $ANDROID_ROOT"
 
   - name: Compilar APK
     shell: bash
     run: |
       cd "$ANDROID_ROOT"
-
       for tentativa in 1 2 3; do
         echo "Tentativa $tentativa de 3"
-
-        if gradle assembleDebug --stacktrace; then
-          echo "APK compilado com sucesso!"
-          exit 0
+        if [ -f "./gradlew" ]; then
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --stacktrace && exit 0
+        else
+          gradle assembleDebug --stacktrace && exit 0
         fi
-
         if [ "$tentativa" -lt 3 ]; then
           sleep $((tentativa * 30))
         fi
       done
-
-      echo "Build falhou após 3 tentativas."
+      echo "Falha na compilação"
       exit 1
 
   - name: Publicar APK
-    uses: actions/upload-artifact@v4
     if: success()
+    uses: actions/upload-artifact@v4
     with:
       name: Futebol-Arena-5-APK
       path: '**/build/outputs/apk/**/*.apk'
