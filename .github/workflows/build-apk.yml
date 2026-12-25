@@ -14,7 +14,7 @@ jobs:
       - name: Baixar repositório
         uses: actions/checkout@v4
 
-      - name: Configurar Java
+      - name: Configurar Java 17
         uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -27,7 +27,7 @@ jobs:
           echo "/usr/local/lib/android/sdk/cmdline-tools/latest/bin" >> $GITHUB_PATH
           echo "/usr/local/lib/android/sdk/platform-tools" >> $GITHUB_PATH
 
-      - name: Preparar SDK
+      - name: Preparar SDK Android
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 
@@ -36,7 +36,7 @@ jobs:
           fi
 
           if [ ! -x "$SDKMANAGER" ]; then
-            echo "ERRO: sdkmanager não encontrado"
+            echo "sdkmanager não encontrado"
             exit 1
           fi
 
@@ -51,7 +51,7 @@ jobs:
             "build-tools;35.0.0" \
             "build-tools;36.0.0"
 
-      - name: Extrair projeto ZIP
+      - name: Extrair ZIP do projeto
         run: |
           mkdir -p extracted
 
@@ -61,7 +61,7 @@ jobs:
             fi
           done
 
-      - name: Encontrar projeto Android
+      - name: Localizar projeto Android
         run: |
           ROOT=""
 
@@ -75,15 +75,15 @@ jobs:
           done < <(find . -name settings.gradle -o -name settings.gradle.kts)
 
           if [ -z "$ROOT" ]; then
-            echo "ERRO: projeto Android não encontrado"
+            echo "Projeto Android não encontrado"
             find . -name build.gradle -o -name build.gradle.kts
             exit 1
           fi
 
-          echo "Projeto encontrado: $ROOT"
           echo "ANDROID_ROOT=$ROOT" >> $GITHUB_ENV
+          echo "Projeto Android: $ROOT"
 
-      - name: Detectar Gradle Wrapper
+      - name: Detectar Gradle
         id: gradlever
         run: |
           cd "$ANDROID_ROOT"
@@ -96,33 +96,89 @@ jobs:
 
             echo "version=$VERSION" >> $GITHUB_OUTPUT
             echo "wrapper=true" >> $GITHUB_OUTPUT
-
-            echo "Gradle Wrapper encontrado: $VERSION"
           else
             echo "version=8.11" >> $GITHUB_OUTPUT
             echo "wrapper=false" >> $GITHUB_OUTPUT
-
-            echo "Wrapper ausente. Usando Gradle 8.11"
           fi
 
       - name: Configurar Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: ${{ steps.gradlever.outputs.version }}
+          cache-read-only: false
 
-      - name: Compilar APK
+      - name: Configurar espelho Maven e retry
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+
+          cat > "$HOME/.gradle/init.d/maven-mirror.gradle" <<'EOF'
+          allprojects {
+              buildscript {
+                  repositories {
+                      maven {
+                          url "https://maven-central-eu.storage-download.googleapis.com/maven2/"
+                      }
+                      gradlePluginPortal()
+                      google()
+                      mavenCentral()
+                  }
+              }
+
+              repositories {
+                  maven {
+                      url "https://maven-central-eu.storage-download.googleapis.com/maven2/"
+                  }
+                  google()
+                  mavenCentral()
+              }
+          }
+
+          settingsEvaluated { settings ->
+              settings.pluginManagement.repositories {
+                  maven {
+                      url "https://maven-central-eu.storage-download.googleapis.com/maven2/"
+                  }
+                  gradlePluginPortal()
+                  google()
+                  mavenCentral()
+              }
+          }
+          EOF
+
+      - name: Compilar APK com retry
         run: |
           cd "$ANDROID_ROOT"
 
-          if [ -f gradlew ]; then
-            ./gradlew assembleDebug --stacktrace
-          else
-            gradle assembleDebug --stacktrace
-          fi
+          for tentativa in 1 2 3; do
+            echo "Tentativa de compilação $tentativa de 3"
 
-      - name: Publicar APK
+            if [ -f gradlew ]; then
+              ./gradlew assembleDebug \
+                --stacktrace \
+                --refresh-dependencies
+            else
+              gradle assembleDebug \
+                --stacktrace \
+                --refresh-dependencies
+            fi
+
+            RESULT=$?
+
+            if [ "$RESULT" -eq 0 ]; then
+              exit 0
+            fi
+
+            echo "Build falhou. Aguardando antes de tentar novamente..."
+            sleep $((tentativa * 30))
+          done
+
+          echo "Falha após 3 tentativas"
+          exit 1
+
+      - name: Disponibilizar APK
         uses: actions/upload-artifact@v4
         with:
           name: Futebol-Arena-5-APK
           path: "**/build/outputs/apk/**/*.apk"
           if-no-files-found: error
+          retention-days: 7
