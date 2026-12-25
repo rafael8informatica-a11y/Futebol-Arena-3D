@@ -25,8 +25,10 @@ steps:
       distribution: temurin
       java-version: '17'
 
-  - name: Configurar Gradle e cache
+  - name: Configurar Gradle 8.11
     uses: gradle/actions/setup-gradle@v4
+    with:
+      gradle-version: '8.11'
 
   - name: Configurar Android SDK
     uses: android-actions/setup-android@v3
@@ -42,67 +44,36 @@ steps:
     shell: bash
     run: |
       mkdir -p extracted
-
       ZIP_FILE=$(find . -maxdepth 1 -type f -name "*.zip" | head -n 1)
 
       if [ -n "$ZIP_FILE" ]; then
-        echo "Extraindo projeto: $ZIP_FILE"
         unzip -o "$ZIP_FILE" -d extracted
       else
-        echo "Nenhum ZIP encontrado. Usando arquivos do repositório."
+        echo "Nenhum ZIP encontrado."
       fi
 
   - name: Localizar projeto Android
     shell: bash
     run: |
-      ANDROID_ROOT=""
-
-      if [ -f "./extracted/android/settings.gradle" ] || \
-         [ -f "./extracted/android/settings.gradle.kts" ]; then
+      if [ -f "./extracted/android/settings.gradle" ] || [ -f "./extracted/android/settings.gradle.kts" ]; then
         ANDROID_ROOT="./extracted/android"
-      elif [ -f "./android/settings.gradle" ] || \
-           [ -f "./android/settings.gradle.kts" ]; then
+      elif [ -f "./android/settings.gradle" ] || [ -f "./android/settings.gradle.kts" ]; then
         ANDROID_ROOT="./android"
       else
-        SETTINGS_FILE=$(find . -type f \
-          \( -name "settings.gradle" -o -name "settings.gradle.kts" \) \
-          -not -path "./.git/*" \
-          -not -path "./.gradle/*" | head -n 1)
+        SETTINGS=$(find . -type f \( -name "settings.gradle" -o -name "settings.gradle.kts" \) -not -path "./.git/*" | head -n 1)
 
-        if [ -n "$SETTINGS_FILE" ]; then
-          ANDROID_ROOT=$(dirname "$SETTINGS_FILE")
+        if [ -z "$SETTINGS" ]; then
+          echo "Projeto Android não encontrado."
+          exit 1
         fi
+
+        ANDROID_ROOT=$(dirname "$SETTINGS")
       fi
 
-      if [ -z "$ANDROID_ROOT" ]; then
-        echo "ERRO: Projeto Android não encontrado."
-        find . -maxdepth 4 -type f \
-          \( -name "settings.gradle" -o -name "settings.gradle.kts" \)
-        exit 1
-      fi
-
-      echo "Projeto Android encontrado: $ANDROID_ROOT"
+      echo "Projeto localizado em: $ANDROID_ROOT"
       echo "ANDROID_ROOT=$ANDROID_ROOT" >> "$GITHUB_ENV"
 
-  - name: Verificar Gradle
-    shell: bash
-    run: |
-      cd "$ANDROID_ROOT"
-
-      if [ -f "gradlew" ]; then
-        chmod +x gradlew
-        echo "Usando Gradle Wrapper do projeto."
-      else
-        echo "Wrapper não encontrado. Usando Gradle 8.11."
-      fi
-
-  - name: Instalar Gradle se necessário
-    if: success()
-    uses: gradle/actions/setup-gradle@v4
-    with:
-      gradle-version: '8.11'
-
-  - name: Compilar APK com tentativas
+  - name: Compilar APK
     shell: bash
     run: |
       cd "$ANDROID_ROOT"
@@ -110,34 +81,24 @@ steps:
       for tentativa in 1 2 3; do
         echo "Tentativa $tentativa de 3"
 
-        if [ -f "gradlew" ]; then
-          if ./gradlew assembleDebug --stacktrace; then
-            echo "Compilação concluída!"
-            exit 0
-          fi
-        else
-          if gradle assembleDebug --stacktrace; then
-            echo "Compilação concluída!"
-            exit 0
-          fi
+        if gradle assembleDebug --stacktrace; then
+          echo "APK compilado com sucesso!"
+          exit 0
         fi
 
         if [ "$tentativa" -lt 3 ]; then
-          ESPERA=$((tentativa * 30))
-          echo "Falha na compilação. Aguardando ${ESPERA}s..."
-          sleep "$ESPERA"
+          sleep $((tentativa * 30))
         fi
       done
 
-      echo "ERRO: Compilação falhou após 3 tentativas."
+      echo "Build falhou após 3 tentativas."
       exit 1
 
-  - name: Enviar APK para download
-    if: success()
+  - name: Publicar APK
     uses: actions/upload-artifact@v4
+    if: success()
     with:
       name: Futebol-Arena-5-APK
-      path: |
-        **/build/outputs/apk/**/*.apk
+      path: '**/build/outputs/apk/**/*.apk'
       if-no-files-found: error
       retention-days: 7
