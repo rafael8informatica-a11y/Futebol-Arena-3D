@@ -1,184 +1,143 @@
 name: Build Futebol Arena 5 APK
 
 on:
-  workflow_dispatch:
-  push:
-    branches:
-      - main
+workflow_dispatch:
+push:
+branches:
+- main
+
+permissions:
+contents: read
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
+build:
+name: Compilar APK Android
+runs-on: ubuntu-latest
+timeout-minutes: 45
 
-    steps:
-      - name: Baixar repositório
-        uses: actions/checkout@v4
+steps:
+  - name: Baixar projeto
+    uses: actions/checkout@v4
 
-      - name: Configurar Java 17
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 17
+  - name: Configurar Java 17
+    uses: actions/setup-java@v5
+    with:
+      distribution: temurin
+      java-version: '17'
 
-      - name: Configurar Android SDK
-        run: |
-          echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> $GITHUB_ENV
-          echo "ANDROID_SDK_ROOT=/usr/local/lib/android/sdk" >> $GITHUB_ENV
-          echo "/usr/local/lib/android/sdk/cmdline-tools/latest/bin" >> $GITHUB_PATH
-          echo "/usr/local/lib/android/sdk/platform-tools" >> $GITHUB_PATH
+  - name: Configurar Gradle e cache
+    uses: gradle/actions/setup-gradle@v4
 
-      - name: Preparar SDK Android
-        run: |
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+  - name: Configurar Android SDK
+    uses: android-actions/setup-android@v3
 
-          if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
+  - name: Instalar componentes Android
+    run: |
+      sdkmanager --install \
+        "platform-tools" \
+        "platforms;android-35" \
+        "build-tools;35.0.0"
+
+  - name: Extrair ZIP do projeto
+    shell: bash
+    run: |
+      mkdir -p extracted
+
+      ZIP_FILE=$(find . -maxdepth 1 -type f -name "*.zip" | head -n 1)
+
+      if [ -n "$ZIP_FILE" ]; then
+        echo "Extraindo projeto: $ZIP_FILE"
+        unzip -o "$ZIP_FILE" -d extracted
+      else
+        echo "Nenhum ZIP encontrado. Usando arquivos do repositório."
+      fi
+
+  - name: Localizar projeto Android
+    shell: bash
+    run: |
+      ANDROID_ROOT=""
+
+      if [ -f "./extracted/android/settings.gradle" ] || \
+         [ -f "./extracted/android/settings.gradle.kts" ]; then
+        ANDROID_ROOT="./extracted/android"
+      elif [ -f "./android/settings.gradle" ] || \
+           [ -f "./android/settings.gradle.kts" ]; then
+        ANDROID_ROOT="./android"
+      else
+        SETTINGS_FILE=$(find . -type f \
+          \( -name "settings.gradle" -o -name "settings.gradle.kts" \) \
+          -not -path "./.git/*" \
+          -not -path "./.gradle/*" | head -n 1)
+
+        if [ -n "$SETTINGS_FILE" ]; then
+          ANDROID_ROOT=$(dirname "$SETTINGS_FILE")
+        fi
+      fi
+
+      if [ -z "$ANDROID_ROOT" ]; then
+        echo "ERRO: Projeto Android não encontrado."
+        find . -maxdepth 4 -type f \
+          \( -name "settings.gradle" -o -name "settings.gradle.kts" \)
+        exit 1
+      fi
+
+      echo "Projeto Android encontrado: $ANDROID_ROOT"
+      echo "ANDROID_ROOT=$ANDROID_ROOT" >> "$GITHUB_ENV"
+
+  - name: Verificar Gradle
+    shell: bash
+    run: |
+      cd "$ANDROID_ROOT"
+
+      if [ -f "gradlew" ]; then
+        chmod +x gradlew
+        echo "Usando Gradle Wrapper do projeto."
+      else
+        echo "Wrapper não encontrado. Usando Gradle 8.11."
+      fi
+
+  - name: Instalar Gradle se necessário
+    if: success()
+    uses: gradle/actions/setup-gradle@v4
+    with:
+      gradle-version: '8.11'
+
+  - name: Compilar APK com tentativas
+    shell: bash
+    run: |
+      cd "$ANDROID_ROOT"
+
+      for tentativa in 1 2 3; do
+        echo "Tentativa $tentativa de 3"
+
+        if [ -f "gradlew" ]; then
+          if ./gradlew assembleDebug --stacktrace; then
+            echo "Compilação concluída!"
+            exit 0
           fi
-
-          if [ ! -x "$SDKMANAGER" ]; then
-            echo "sdkmanager não encontrado"
-            exit 1
+        else
+          if gradle assembleDebug --stacktrace; then
+            echo "Compilação concluída!"
+            exit 0
           fi
+        fi
 
-          echo "SDKMANAGER=$SDKMANAGER" >> $GITHUB_ENV
+        if [ "$tentativa" -lt 3 ]; then
+          ESPERA=$((tentativa * 30))
+          echo "Falha na compilação. Aguardando ${ESPERA}s..."
+          sleep "$ESPERA"
+        fi
+      done
 
-          yes | "$SDKMANAGER" --licenses || true
+      echo "ERRO: Compilação falhou após 3 tentativas."
+      exit 1
 
-          "$SDKMANAGER" --install \
-            "platform-tools" \
-            "platforms;android-35" \
-            "platforms;android-36" \
-            "build-tools;35.0.0" \
-            "build-tools;36.0.0"
-
-      - name: Extrair ZIP do projeto
-        run: |
-          mkdir -p extracted
-
-          for file in *.zip; do
-            if [ -f "$file" ]; then
-              unzip -o "$file" -d extracted
-            fi
-          done
-
-      - name: Localizar projeto Android
-        run: |
-          ROOT=""
-
-          while IFS= read -r file; do
-            dir=$(dirname "$file")
-
-            if [ -f "$dir/app/build.gradle" ] || [ -f "$dir/app/build.gradle.kts" ]; then
-              ROOT="$dir"
-              break
-            fi
-          done < <(find . -name settings.gradle -o -name settings.gradle.kts)
-
-          if [ -z "$ROOT" ]; then
-            echo "Projeto Android não encontrado"
-            find . -name build.gradle -o -name build.gradle.kts
-            exit 1
-          fi
-
-          echo "ANDROID_ROOT=$ROOT" >> $GITHUB_ENV
-          echo "Projeto Android: $ROOT"
-
-      - name: Detectar Gradle
-        id: gradlever
-        run: |
-          cd "$ANDROID_ROOT"
-
-          if [ -f gradlew ]; then
-            chmod +x gradlew
-
-            VERSION=$(grep distributionUrl gradle/wrapper/gradle-wrapper.properties \
-              | sed -E 's/.*gradle-([0-9.]+)-(bin|all).*/\1/')
-
-            echo "version=$VERSION" >> $GITHUB_OUTPUT
-            echo "wrapper=true" >> $GITHUB_OUTPUT
-          else
-            echo "version=8.11" >> $GITHUB_OUTPUT
-            echo "wrapper=false" >> $GITHUB_OUTPUT
-          fi
-
-      - name: Configurar Gradle
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          gradle-version: ${{ steps.gradlever.outputs.version }}
-          cache-read-only: false
-
-      - name: Configurar espelho Maven e retry
-        run: |
-          mkdir -p "$HOME/.gradle/init.d"
-
-          cat > "$HOME/.gradle/init.d/maven-mirror.gradle" <<'EOF'
-          allprojects {
-              buildscript {
-                  repositories {
-                      maven {
-                          url "https://maven-central-eu.storage-download.googleapis.com/maven2/"
-                      }
-                      gradlePluginPortal()
-                      google()
-                      mavenCentral()
-                  }
-              }
-
-              repositories {
-                  maven {
-                      url "https://maven-central-eu.storage-download.googleapis.com/maven2/"
-                  }
-                  google()
-                  mavenCentral()
-              }
-          }
-
-          settingsEvaluated { settings ->
-              settings.pluginManagement.repositories {
-                  maven {
-                      url "https://maven-central-eu.storage-download.googleapis.com/maven2/"
-                  }
-                  gradlePluginPortal()
-                  google()
-                  mavenCentral()
-              }
-          }
-          EOF
-
-      - name: Compilar APK com retry
-        run: |
-          cd "$ANDROID_ROOT"
-
-          for tentativa in 1 2 3; do
-            echo "Tentativa de compilação $tentativa de 3"
-
-            if [ -f gradlew ]; then
-              ./gradlew assembleDebug \
-                --stacktrace \
-                --refresh-dependencies
-            else
-              gradle assembleDebug \
-                --stacktrace \
-                --refresh-dependencies
-            fi
-
-            RESULT=$?
-
-            if [ "$RESULT" -eq 0 ]; then
-              exit 0
-            fi
-
-            echo "Build falhou. Aguardando antes de tentar novamente..."
-            sleep $((tentativa * 30))
-          done
-
-          echo "Falha após 3 tentativas"
-          exit 1
-
-      - name: Disponibilizar APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: Futebol-Arena-5-APK
-          path: "**/build/outputs/apk/**/*.apk"
-          if-no-files-found: error
-          retention-days: 7
+  - name: Enviar APK para download
+    if: success()
+    uses: actions/upload-artifact@v4
+    with:
+      name: Futebol-Arena-5-APK
+      path: |
+        **/build/outputs/apk/**/*.apk
+      if-no-files-found: error
+      retention-days: 7
