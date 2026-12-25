@@ -28,21 +28,26 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Instalar Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Aceitar licencas Android automaticamente
+      - name: Verificar Android SDK existente
         run: |
-          yes | sdkmanager --licenses || true
+          echo "Android SDK:"
+          echo "$ANDROID_HOME"
+          sdkmanager --version
+
+      - name: Aceitar licencas
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
 
       - name: Instalar componentes Android
         run: |
-          sdkmanager \
+          sdkmanager --install \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-      - name: Extrair arquivos ZIP
+      - name: Extrair ZIP do projeto
+        shell: bash
         run: |
           mkdir -p extracted
 
@@ -50,7 +55,7 @@ jobs:
             -not -path "./extracted/*" > ziplist.txt
 
           while IFS= read -r ZIP; do
-            echo "Extraindo: $ZIP"
+            echo "Extraindo $ZIP"
             unzip -o "$ZIP" -d extracted
           done < ziplist.txt
 
@@ -76,31 +81,24 @@ jobs:
           fi
 
           if [ -z "$ROOT" ]; then
-            echo "Projeto Android nao encontrado."
+            echo "ERRO: projeto Gradle nao encontrado"
             exit 1
           fi
 
           echo "ANDROID_ROOT=$ROOT" >> "$GITHUB_ENV"
-          echo "Projeto localizado em $ROOT"
+          echo "Projeto encontrado: $ROOT"
 
-      - name: Preparar Gradle
+      - name: Compilar APK
+        shell: bash
         run: |
           cd "$ANDROID_ROOT"
 
           if [ -f gradlew ]; then
             chmod +x gradlew
+            ./gradlew assembleDebug --stacktrace
           else
             sudo apt-get update
             sudo apt-get install -y gradle
-          fi
-
-      - name: Compilar APK
-        run: |
-          cd "$ANDROID_ROOT"
-
-          if [ -f gradlew ]; then
-            ./gradlew assembleDebug --stacktrace
-          else
             gradle assembleDebug --stacktrace
           fi
 
