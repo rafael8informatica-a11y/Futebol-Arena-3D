@@ -38,11 +38,11 @@ steps:
   - name: Instalar pacotes Android
     shell: bash
     run: |
-      SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)
+      SDKMANAGER=$(find "$ANDROID_HOME" -type f -name sdkmanager | head -n 1)
 
       if [ -z "$SDKMANAGER" ]; then
         echo "ERRO: sdkmanager não encontrado."
-        find "$ANDROID_HOME" -maxdepth 5 -type f -name sdkmanager
+        find "$ANDROID_HOME" -maxdepth 6 -type f -name sdkmanager
         exit 1
       fi
 
@@ -66,7 +66,7 @@ steps:
         echo "Extraindo projeto: $ZIP_FILE"
         unzip -o "$ZIP_FILE" -d extracted
       else
-        echo "Nenhum ZIP encontrado. Verificando arquivos do repositório."
+        echo "Nenhum ZIP encontrado. Usando arquivos do repositório."
       fi
 
   - name: Localizar projeto Android
@@ -102,24 +102,12 @@ steps:
     run: |
       cd "$ANDROID_ROOT"
 
-      for tentativa in 1 2 3; do
-        echo "Tentativa de compilação $tentativa de 3"
-
-        if [ -f "./gradlew" ]; then
-          chmod +x ./gradlew
-          ./gradlew assembleDebug --stacktrace && exit 0
-        else
-          gradle assembleDebug --stacktrace && exit 0
-        fi
-
-        if [ "$tentativa" -lt 3 ]; then
-          echo "Aguardando antes de tentar novamente..."
-          sleep $((tentativa * 30))
-        fi
-      done
-
-      echo "ERRO: Não foi possível compilar o APK."
-      exit 1
+      if [ -f "./gradlew" ]; then
+        chmod +x ./gradlew
+        ./gradlew assembleDebug --stacktrace
+      else
+        gradle assembleDebug --stacktrace
+      fi
 
   - name: Publicar APK para download
     if: success()
